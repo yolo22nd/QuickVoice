@@ -75,6 +75,11 @@ def _build_llm(config: dict[str, Any]):
     raise ProviderAdapterError(f"unsupported LLM provider: {provider}")
 
 
+def build_llm_adapter(config: dict) -> "LLM":
+    return _build_llm(config)
+
+
+
 def _build_tts(config: dict[str, Any], language: str):
     provider = config["provider"]
     model = config["model"]
