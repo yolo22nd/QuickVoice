@@ -5,6 +5,7 @@ import sys
 import time
 
 import opentelemetry.trace
+from langfuse import get_client
 from livekit.agents import llm
 
 # Ensure apps/ai directory is in sys.path when script is executed directly
@@ -122,6 +123,35 @@ async def main() -> None:
                 print(f"\nCall completed in {elapsed:.2f}s")
                 print(f"Response text: {collected.text}")
                 print(f"Usage: {collected.usage}")
+
+                # Heuristic quality score evaluation
+                has_text = bool(collected.text and collected.text.strip())
+                is_fast = elapsed <= 6.0
+
+                if has_text and is_fast:
+                    score_value = 1
+                    score_comment = "Pass: Response text non-empty and latency <= 6.0s."
+                else:
+                    score_value = 0
+                    failures = []
+                    if not has_text:
+                        failures.append("response text is empty")
+                    if not is_fast:
+                        failures.append(f"latency {elapsed:.2f}s > 6.0s")
+                    score_comment = "Fail: " + ", ".join(failures)
+
+                try:
+                    langfuse_client = get_client()
+                    langfuse_client.create_score(
+                        trace_id=trace_id_hex,
+                        name="response-quality-heuristic",
+                        value=score_value,
+                        comment=score_comment,
+                    )
+                    print(f"Submitted score '{score_value}' ({score_comment}) for trace_id: {trace_id_hex}")
+                except Exception as score_err:
+                    print(f"Warning: Failed to create Langfuse score: {score_err}", file=sys.stderr)
+
             except Exception as err:
                 elapsed = time.perf_counter() - start_time
                 print(f"\nCall failed after {elapsed:.2f}s: {err}", file=sys.stderr)
@@ -130,6 +160,12 @@ async def main() -> None:
         provider = opentelemetry.trace.get_tracer_provider()
         if hasattr(provider, "force_flush"):
             provider.force_flush(timeout_millis=5000)
+
+        try:
+            langfuse_client = get_client()
+            langfuse_client.flush()
+        except Exception as flush_err:
+            print(f"Langfuse client flush warning: {flush_err}", file=sys.stderr)
 
 
 if __name__ == "__main__":
